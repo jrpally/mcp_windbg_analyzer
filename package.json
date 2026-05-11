@@ -1,0 +1,52 @@
+{
+  "name": "windbg-copilot-agent",
+  "version": "1.0.0",
+  "description": "AI-powered WinDbg crash dump analysis platform integrating GitHub Copilot and MCP",
+  "type": "module",
+  "main": "dist/mcp-server.js",
+  "bin": {
+    "ci-analyze": "dist/ci-analyze.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/mcp-server.js",
+    "dev": "tsx src/mcp-server.ts",
+    "test": "node --experimental-vm-modules node_modules/.bin/jest",
+    "ci-analyze": "node dist/ci-analyze.js",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@github/copilot-sdk": "^0.3.0",
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "zod": "^3.22.4"
+  },
+  "devDependencies": {
+    "@types/jest": "^29.5.12",
+    "@types/node": "^20.14.0",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.2.0",
+    "tsx": "^4.15.0",
+    "typescript": "^5.5.0"
+  },
+  "jest": {
+    "preset": "ts-jest",
+    "testEnvironment": "node",
+    "testMatch": [
+      "**/tests/**/*.test.ts"
+    ],
+    "transform": {
+      "^.+\\.tsx?$": [
+        "ts-jest",
+        {
+          "useESM": true
+        }
+      ]
+    },
+    "extensionsToTreatAsEsm": [
+      ".ts"
+    ],
+    "moduleNameMapper": {
+      "^(\\.{1,2}/.*)\\.js$": "$1"
+    }
+  }
+}

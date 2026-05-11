@@ -1,0 +1,171 @@
+# Example: Interactive Dump Analysis Session
+#
+# This file shows the exact VS Code Copilot Chat conversation flow
+# when analysing a .NET WinForms crash dump using the WinDbg MCP server.
+#
+# ─────────────────────────────────────────────────────────────────────────────
+# Prerequisites:
+#   - MCP server running:  npm start
+#   - Windows Debugging Tools installed
+#   - VS Code Copilot Chat with @WinDbg agent selected
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── Step 1 ── Open the dump ───────────────────────────────────────────────────
+
+USER:
+@WinDbg open C:\dumps\myapp_crash.dmp
+
+COPILOT [calls open_dump("C:\dumps\myapp_crash.dmp")]:
+  Session opened successfully.
+  Session ID: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+  Status: ready
+
+  The dump is loaded and CDB is ready. What would you like to analyse?
+
+# ── Step 2 ── Root cause ──────────────────────────────────────────────────────
+
+USER:
+@WinDbg why did it crash?
+
+COPILOT [calls ask_dump(session_id, "why did it crash?")]:
+  Routed to: !analyze -v, .ecxr, kb
+
+  Evidence collected:
+  - Exception: 0x800705B4 (COMException — timeout or wait abandoned)
+  - Faulting Thread: 11
+  - Top Frame: myapp!MainForm._activityLog_NewActivity+0x23c
+
+COPILOT reasoning:
+  ## Root Cause
+  Thread 11 threw a COMException (0x800705B4) inside `MainForm._activityLog_NewActivity`.
+  This exception code is typically raised when a synchronisation object (mutex, event)
+  is abandoned by its owning thread, or a wait operation times out.
+
+  ## Probable Mechanism
+  The UI thread attempted to acquire a lock or COM object that was abandoned when a
+  background worker thread terminated abnormally. This is consistent with a pattern
+  where `Control.Invoke` is called from a background thread while the UI thread is
+  itself blocked waiting for that background thread to complete — a classic deadlock.
+
+# ── Step 3 ── Deadlock check ──────────────────────────────────────────────────
+
+USER:
+@WinDbg is there a deadlock?
+
+COPILOT [calls analyze_deadlock(session_id)]:
+  DeadlockAnalysis result:
+    detected: true
+    suspectedThreads: [0, 11]
+    lockChain: [
+      "Thread 000001b3 holds lock on System.Windows.Forms.Control"
+    ]
+    evidence: [
+      "Thread 0 (OS:3c4d) blocked at: ntdll!NtWaitForSingleObject",
+      "Thread 11 (OS:ab12) blocked at: clr!JITutil_MonContention",
+      "SyncBlock 1: System.Windows.Forms.Control — owned by thread 000001b3, 2 waiter(s)"
+    ]
+    recommendation: "Deadlock detected. Review lock acquisition order..."
+
+COPILOT reasoning:
+  ✅ Deadlock CONFIRMED
+
+  - **Thread 0 (UI thread)** is blocking inside `NtWaitForSingleObject`, waiting for a
+    background thread to complete.
+  - **Thread 11 (background thread)** is contending on a `System.Windows.Forms.Control`
+    monitor lock held by the UI thread.
+  - This is a textbook WinForms async deadlock: the UI thread waits for the background
+    thread (via `.Result` or `.Wait()`), while the background thread calls `Control.Invoke`
+    which must run on the UI thread.
+
+# ── Step 4 ── Thread inspection ───────────────────────────────────────────────
+
+USER:
+@WinDbg show suspicious threads
+
+COPILOT [calls get_threads(session_id)]:
+  19 threads total. Top 5 blocked threads:
+
+  | ID | OS ID | Top Frame |
+  |----|-------|-----------|
+  |  0 | 3c4d  | ntdll!NtWaitForSingleObject |
+  | 11 | ab12  | clr!JITutil_MonContention |
+  |  5 | 2233  | ntdll!NtWaitForSingleObject |
+  |  6 | 4455  | ntdll!NtWaitForSingleObject |
+  |  8 | 6677  | ntdll!NtWaitForMultipleObjects |
+
+  Threads 0, 5, 6, 8 are all blocked in OS-level waits.
+  Thread 11 is contending on a CLR monitor lock.
+
+# ── Step 5 ── Source correlation ──────────────────────────────────────────────
+
+USER:
+@WinDbg map top stack frames to this repository
+
+COPILOT [calls map_stack_to_repo(session_id, "C:\src\myapp")]:
+  Frame matches in repository:
+
+  ✅  myapp!MainForm._activityLog_NewActivity
+      → src/UI/MainForm.cs:148
+        context: "this.activityLog.Invoke(() => { ... .Result; })"
+
+  ✅  myapp!DataService.FetchLatestAsync
+      → src/Services/DataService.cs:67
+        context: "return _httpClient.GetAsync(url).Result;"
+
+  Suspicious patterns found:
+  🔴 HIGH: Blocking .Result access on a Task — 3 occurrence(s)
+  🔴 HIGH: Task.Wait() blocks the calling thread — 1 occurrence(s)
+  🟡 MEDIUM: Control.Invoke() — synchronous UI-thread marshalling — 2 occurrence(s)
+
+# ── Step 6 ── Fix recommendation ─────────────────────────────────────────────
+
+USER:
+@WinDbg suggest the minimal fix
+
+COPILOT:
+  ## Minimal Fix
+
+  **File:** `src/Services/DataService.cs:67`
+  ```csharp
+  // BEFORE (causes deadlock):
+  return _httpClient.GetAsync(url).Result;
+
+  // AFTER (correct async pattern):
+  return await _httpClient.GetAsync(url);
+  ```
+
+  **File:** `src/UI/MainForm.cs:148`
+  ```csharp
+  // BEFORE (blocks UI thread):
+  this.activityLog.Invoke(() => { var data = dataService.FetchLatestAsync().Result; });
+
+  // AFTER (non-blocking):
+  await this.activityLog.InvokeAsync(async () => {
+      var data = await dataService.FetchLatestAsync();
+  });
+  ```
+
+  **Root rule:** Never use `.Result` or `.Wait()` on a Task from a UI thread or
+  ASP.NET synchronisation context. Use `await` throughout the call chain.
+
+  ## Regression Tests
+  1. Unit test: `DataService.FetchLatestAsync` completes under deadlock simulation
+  2. UI test: `MainForm` activity log updates without blocking the UI thread
+  3. Stress test: 100 concurrent fetch operations under SynchronizationContext
+
+# ── Step 7 ── Generate full report ────────────────────────────────────────────
+
+USER:
+@WinDbg generate the full report
+
+COPILOT [calls generate_report(session_id, "C:\src\myapp")]:
+  Report saved to: output/report.json
+
+  Summary:
+  - Exception: 0x800705B4 — COMException
+  - Threads: 19 (5 blocked)
+  - Sync blocks: 3 (2 contested)
+  - Suspicious patterns: 6 (3 high severity)
+  - Repo matches: 4 source files
+  - Root cause: UI thread deadlock via sync-over-async
+  - Fix: Async/await refactoring at DataService.cs:67 and MainForm.cs:148

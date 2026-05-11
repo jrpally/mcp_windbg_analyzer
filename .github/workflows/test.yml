@@ -1,0 +1,103 @@
+name: Tests
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  test:
+    name: Unit Tests
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+        env:
+          # Prevent CDB-dependent integration tests from running in CI
+          CI: 'true'
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: |
+            coverage/
+            test-results/
+          retention-days: 30
+
+  # ── Example application crash simulation ─────────────────────────────────────
+  # Uncomment and adapt this job to exercise the full dump analysis pipeline
+  # against a real crash scenario in your test suite.
+  #
+  # integration-crash-test:
+  #   name: Integration — Crash & Analyze
+  #   runs-on: windows-latest
+  #   needs: test
+  #
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #
+  #     - name: Setup Node.js
+  #       uses: actions/setup-node@v4
+  #       with:
+  #         node-version: '20'
+  #         cache: 'npm'
+  #
+  #     - name: Install dependencies
+  #       run: npm ci
+  #
+  #     - name: Build
+  #       run: npm run build
+  #
+  #     - name: Install ProcDump
+  #       shell: pwsh
+  #       run: |
+  #         Invoke-WebRequest -Uri https://download.sysinternals.com/files/Procdump.zip -OutFile procdump.zip
+  #         Expand-Archive procdump.zip -DestinationPath C:\tools\procdump
+  #         echo "C:\tools\procdump" >> $env:GITHUB_PATH
+  #
+  #     - name: Run crashing test app
+  #       shell: pwsh
+  #       continue-on-error: true
+  #       run: |
+  #         New-Item -ItemType Directory -Path dumps -Force
+  #         # Configure WER to capture dumps to the dumps/ directory
+  #         $key = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps"
+  #         New-Item -Force -Path $key | Out-Null
+  #         Set-ItemProperty -Path $key -Name DumpFolder -Value "$PWD\dumps"
+  #         Set-ItemProperty -Path $key -Name DumpType -Value 2
+  #         # Run your test application that is expected to crash
+  #         dotnet test tests/SampleCrashApp/SampleCrashApp.csproj --no-build || true
+  #
+  #     - name: Analyze dumps
+  #       if: always()
+  #       shell: pwsh
+  #       run: |
+  #         $dumps = Get-ChildItem -Path dumps -Filter *.dmp -ErrorAction SilentlyContinue
+  #         foreach ($dump in $dumps) {
+  #           node dist/ci-analyze.js $dump.FullName `
+  #             --output "output/report-$($dump.BaseName).json" `
+  #             --repo "$PWD" `
+  #             --format markdown
+  #         }
+  #
+  #     - name: Upload dump reports
+  #       if: always()
+  #       uses: actions/upload-artifact@v4
+  #       with:
+  #         name: dump-reports
+  #         path: output/

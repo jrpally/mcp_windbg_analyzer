@@ -1,0 +1,83 @@
+{
+  "sessionId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "dumpPath": "C:\\dumps\\myapp_crash.dmp",
+  "generatedAt": "2026-05-11T14:32:00.000Z",
+  "exception": {
+    "code": "0x800705B4",
+    "description": "COMException — timeout or wait abandoned",
+    "faultingThread": 11,
+    "topFrame": "myapp!MainForm._activityLog_NewActivity",
+    "suspectedIssue": "UI thread deadlock",
+    "rawOutput": "[truncated for sample]"
+  },
+  "threads": [
+    {
+      "id": 0,
+      "osId": "3c4d",
+      "state": "WAIT: UserRequest",
+      "topFrame": "ntdll!NtWaitForSingleObject",
+      "frames": [
+        { "frameNumber": 0, "returnAddress": "00007ff8abc12345", "stackPointer": "00000050bc7fecf0", "module": "ntdll", "functionName": "NtWaitForSingleObject", "offset": "0x14" },
+        { "frameNumber": 1, "returnAddress": "00007ff8abc22345", "stackPointer": "00000050bc7fed40", "module": "KERNELBASE", "functionName": "WaitForSingleObjectEx", "offset": "0x9e" },
+        { "frameNumber": 2, "returnAddress": "00007ff7a3c8e29c", "stackPointer": "00000050bc7fed90", "module": "mscorlib", "functionName": "System.Threading.WaitHandle.WaitOneNative", "offset": "0x0" },
+        { "frameNumber": 3, "returnAddress": "00007ff7a3c8e1a0", "stackPointer": "00000050bc7fee40", "module": "myapp", "functionName": "MainForm.buttonRefresh_Click", "offset": "0x5c", "sourceFile": "src/UI/MainForm.cs", "sourceLine": 213 }
+      ]
+    },
+    {
+      "id": 11,
+      "osId": "ab12",
+      "state": "WAIT: Monitor",
+      "topFrame": "clr!JITutil_MonContention",
+      "frames": [
+        { "frameNumber": 0, "returnAddress": "00007ff8def00001", "stackPointer": "00000040aa1bccf0", "module": "clr", "functionName": "JITutil_MonContention", "offset": "0x0" },
+        { "frameNumber": 1, "returnAddress": "00007ff7a3c8e100", "stackPointer": "00000040aa1bcd40", "module": "myapp", "functionName": "MainForm._activityLog_NewActivity", "offset": "0x23c", "sourceFile": "src/UI/MainForm.cs", "sourceLine": 148 },
+        { "frameNumber": 2, "returnAddress": "00007ff7a3c80000", "stackPointer": "00000040aa1bcde0", "module": "myapp", "functionName": "DataService.FetchLatestAsync", "offset": "0x44", "sourceFile": "src/Services/DataService.cs", "sourceLine": 67 }
+      ]
+    }
+  ],
+  "modules": [
+    { "name": "myapp", "baseAddress": "00007ff7a3c00000", "size": 3145728, "path": "C:\\MyApp\\myapp.exe", "version": "2.1.4.0" },
+    { "name": "clr",   "baseAddress": "00007ff8abc00000", "size": 6291456, "path": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\clr.dll", "version": "4.8.4645.0" },
+    { "name": "ntdll", "baseAddress": "00007ff899a30000", "size": 1966080, "path": "C:\\Windows\\System32\\ntdll.dll", "version": "10.0.22621.0" }
+  ],
+  "heapStats": [
+    { "methodTable": "00007ff8abc12345", "count": 45321, "totalSize": 3628160, "typeName": "System.String" },
+    { "methodTable": "00007ff8abc22345", "count": 1200,  "totalSize": 1966080, "typeName": "System.Byte[]" },
+    { "methodTable": "00007ff8abc32345", "count": 892,   "totalSize": 427776,  "typeName": "System.Threading.Tasks.Task" },
+    { "methodTable": "00007ff7a0001234", "count": 156,   "totalSize": 87360,   "typeName": "MyApp.Models.ActivityRecord" }
+  ],
+  "syncBlocks": [
+    { "index": 1, "syncBlock": "000001a2c3d4e5f0", "monitorHolder": "000001b3", "ownerThread": "000001b3", "waiters": 2, "typeName": "System.Windows.Forms.Control" },
+    { "index": 2, "syncBlock": "000001a2c3d4e6a0", "monitorHolder": "000001c4", "ownerThread": "000001c4", "waiters": 1, "typeName": "MyApp.Services.DataService" }
+  ],
+  "deadlockAnalysis": {
+    "detected": true,
+    "suspectedThreads": [0, 11],
+    "lockChain": [
+      "Thread 000001b3 holds lock on System.Windows.Forms.Control"
+    ],
+    "evidence": [
+      "Thread 0 (OS:3c4d) blocked at: ntdll!NtWaitForSingleObject",
+      "Thread 11 (OS:ab12) blocked at: clr!JITutil_MonContention",
+      "SyncBlock 1: System.Windows.Forms.Control — owned by thread 000001b3, 2 waiter(s)",
+      "2 total sync block(s) found in dump"
+    ],
+    "recommendation": "Deadlock detected. Review lock acquisition order for consistent global ordering. Replace blocking .Result / .Wait() calls with await. Consider using SemaphoreSlim.WaitAsync()."
+  },
+  "repoMatches": [
+    { "file": "src/UI/MainForm.cs",        "line": 148, "column": 13, "matchText": "this.activityLog.Invoke(() => { var data = service.FetchLatestAsync().Result; });", "context": "// Update log from background thread\nthis.activityLog.Invoke(() => { var data = service.FetchLatestAsync().Result; });" },
+    { "file": "src/Services/DataService.cs","line": 67,  "column": 16, "matchText": "return _httpClient.GetAsync(url).Result;", "context": "public ActivityRecord FetchLatest(string url)\n{\n    return _httpClient.GetAsync(url).Result;" }
+  ],
+  "suspiciousPatterns": [
+    { "pattern": "\\.Result\\b",    "description": "Blocking .Result access on a Task — classic sync-over-async deadlock", "severity": "high",   "matches": [{ "file": "src/Services/DataService.cs", "line": 67, "column": 16, "matchText": ".Result", "context": "" }, { "file": "src/UI/MainForm.cs", "line": 148, "column": 13, "matchText": ".Result", "context": "" }] },
+    { "pattern": "Control\\.Invoke", "description": "Control.Invoke() — synchronous UI-thread marshalling, blocks caller",  "severity": "medium", "matches": [{ "file": "src/UI/MainForm.cs", "line": 148, "column": 9,  "matchText": "this.activityLog.Invoke", "context": "" }] }
+  ],
+  "rootCauseHypothesis": "Exception 0x800705B4 (COMException — timeout or wait abandoned) on thread 11. 2 contested sync block(s) indicate possible deadlock or severe lock contention. 2 threads are blocked in wait/contention frames. Top frame: myapp!MainForm._activityLog_NewActivity. UI thread deadlock.",
+  "suggestedFix": "Address high-severity async patterns: Blocking .Result access on a Task — classic sync-over-async deadlock. Refactor to use async/await throughout and remove all sync-over-async calls (.Result, .Wait(), GetAwaiter().GetResult()).",
+  "regressionTests": [
+    "Reproduce: trigger the scenario that caused exception 0x800705B4 at myapp!MainForm._activityLog_NewActivity",
+    "Verify elimination of: Blocking .Result access on a Task — classic sync-over-async deadlock",
+    "Verify elimination of: GetAwaiter().GetResult() — sync-over-async antipattern",
+    "Load / stress test to detect regressions under concurrent access"
+  ]
+}

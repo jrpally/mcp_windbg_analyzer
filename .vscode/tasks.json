@@ -1,0 +1,140 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build",
+      "type": "npm",
+      "script": "build",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": "$tsc"
+    },
+    {
+      "label": "Start MCP Server",
+      "type": "npm",
+      "script": "start",
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Dev Mode (tsx)",
+      "type": "npm",
+      "script": "dev",
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Run Tests",
+      "type": "npm",
+      "script": "test",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Analyze Dump with WinDbg",
+      "type": "shell",
+      "command": "node",
+      "args": [
+        "${workspaceFolder}/dist/ci-analyze.js",
+        "${input:dumpPath}",
+        "--output",
+        "${workspaceFolder}/output/report.json",
+        "--repo",
+        "${workspaceFolder}",
+        "--format",
+        "markdown"
+      ],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": [],
+      "dependsOn": "Build"
+    },
+    {
+      "label": "Open Dump Session (interactive)",
+      "type": "shell",
+      "command": "node",
+      "args": [
+        "${workspaceFolder}/dist/ci-analyze.js",
+        "${input:dumpPath}",
+        "--output",
+        "${workspaceFolder}/output/report-${input:dumpName}.json",
+        "--repo",
+        "${input:repoRoot}"
+      ],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": [],
+      "dependsOn": "Build"
+    },
+    {
+      "label": "Generate Dump Report (Markdown)",
+      "type": "shell",
+      "command": "node",
+      "args": [
+        "${workspaceFolder}/dist/ci-analyze.js",
+        "${input:dumpPath}",
+        "--output",
+        "${workspaceFolder}/output/report.md",
+        "--repo",
+        "${workspaceFolder}",
+        "--format",
+        "markdown"
+      ],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": [],
+      "dependsOn": "Build"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "dumpPath",
+      "type": "promptString",
+      "description": "Absolute path to the .dmp file",
+      "default": "C:\\dumps\\app.dmp"
+    },
+    {
+      "id": "dumpName",
+      "type": "promptString",
+      "description": "Short name for the report file (no extension)",
+      "default": "crash"
+    },
+    {
+      "id": "repoRoot",
+      "type": "promptString",
+      "description": "Repository root for source-code correlation",
+      "default": "${workspaceFolder}"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "servers": {
+    "windbg-copilot-agent": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${workspaceFolder}/dist/mcp-server.js"],
+      "env": {
+        "WINDBG_SYMBOL_PATH": "srv*C:\\Symbols*https://msdl.microsoft.com/download/symbols"
+      }
+    }
+  }
+}

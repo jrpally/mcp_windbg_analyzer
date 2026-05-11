@@ -1,0 +1,154 @@
+name: Analyze Dump on Test Failure
+
+on:
+  workflow_run:
+    workflows: ["Tests"]
+    types: [completed]
+  # Also trigger manually with a dump artifact
+  workflow_dispatch:
+    inputs:
+      dump_artifact:
+        description: 'Artifact name containing the .dmp file'
+        required: false
+        default: 'crash-dumps'
+
+jobs:
+  dump-analysis:
+    name: Analyze Crash Dump
+    runs-on: windows-latest
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'failure'
+
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Download crash dumps artifact
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: ${{ github.event.inputs.dump_artifact || 'crash-dumps' }}
+          path: dumps/
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify WinDbg / CDB is available
+        id: check-cdb
+        shell: pwsh
+        run: |
+          $cdbPaths = @(
+            "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe",
+            "C:\Program Files\Windows Kits\10\Debuggers\x64\cdb.exe"
+          )
+          $found = $cdbPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if ($found) {
+            Write-Output "CDB found: $found"
+            "cdb_path=$found" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            "cdb_available=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+            Write-Warning "CDB not found. Install Windows Debugging Tools."
+            "cdb_available=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+
+      - name: Analyze all dump files
+        if: steps.check-cdb.outputs.cdb_available == 'true'
+        id: analyze
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path output -Force | Out-Null
+          $dumps = Get-ChildItem -Path dumps -Filter *.dmp -Recurse -ErrorAction SilentlyContinue
+          if ($dumps.Count -eq 0) {
+            Write-Warning "No .dmp files found in dumps/ directory"
+            exit 0
+          }
+          Write-Output "Found $($dumps.Count) dump file(s)"
+          foreach ($dump in $dumps) {
+            Write-Output "Analysing: $($dump.Name)"
+            node dist/ci-analyze.js $dump.FullName `
+              --output "output/report-$($dump.BaseName).json" `
+              --repo "$PWD" `
+              --format markdown `
+              | Out-File "output/summary-$($dump.BaseName).md" -Encoding utf8
+          }
+          # Combine all markdown summaries
+          $summaries = Get-ChildItem output -Filter "summary-*.md"
+          $combined = $summaries | Get-Content | Out-String
+          $combined | Out-File output/combined-summary.md -Encoding utf8
+          "has_reports=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+        env:
+          WINDBG_SYMBOL_PATH: ${{ vars.WINDBG_SYMBOL_PATH }}
+
+      - name: Post PR comment with analysis
+        if: >
+          steps.analyze.outputs.has_reports == 'true' &&
+          github.event.workflow_run.pull_requests[0] != null
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const summaryPath = 'output/combined-summary.md';
+            if (!fs.existsSync(summaryPath)) return;
+
+            const summary = fs.readFileSync(summaryPath, 'utf8');
+            const prNumber = context.payload.workflow_run?.pull_requests?.[0]?.number;
+            if (!prNumber) return;
+
+            const header = `## 🔍 Automated Crash Dump Analysis\n\n` +
+              `> Analysis generated automatically from crash dumps captured during CI.\n\n`;
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: prNumber,
+              body: header + summary.slice(0, 65000), // GitHub comment limit
+            });
+
+      - name: Create issue on main branch failure
+        if: >
+          steps.analyze.outputs.has_reports == 'true' &&
+          github.ref == 'refs/heads/main' &&
+          github.event.workflow_run.pull_requests[0] == null
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const summaryPath = 'output/combined-summary.md';
+            if (!fs.existsSync(summaryPath)) return;
+
+            const summary = fs.readFileSync(summaryPath, 'utf8');
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `[Crash] Dump analysis from failed CI run ${context.runId}`,
+              labels: ['crash', 'automated-analysis'],
+              body: `## Automated Crash Analysis\n\n` +
+                `**CI Run:** ${runUrl}\n\n` +
+                summary.slice(0, 65000),
+            });
+
+      - name: Upload analysis reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dump-analysis-reports
+          path: output/
+          retention-days: 90
