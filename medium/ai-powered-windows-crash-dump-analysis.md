@@ -14,7 +14,7 @@ We asked: what if a GitHub Copilot agent could do that job instead?
 
 ### What We Built
 
-**windbg-copilot-agent** is a TypeScript platform that exposes Windows crash dump analysis through two surfaces:
+**windbg-copilot-agent** is a TypeScript platform that exposes Windows crash dump analysis through two surfaces. The full source is at [github.com/jrpally/mcp_windbg_analyzer](https://github.com/jrpally/mcp_windbg_analyzer).
 
 1. **An MCP server** — lets you talk to your crash dump in plain English from VS Code Copilot Chat using the `@WinDbg` agent
 2. **A CI/CD CLI tool** — runs automatically on every dump artifact in your pipeline and emits structured Markdown or JSON reports
@@ -165,8 +165,8 @@ The SDK bundles Zod v4; the project uses Zod v3. Rather than fighting version co
 ### Try It
 
 ```powershell
-git clone <repo>
-cd windbg-copilot-agent
+git clone https://github.com/jrpally/mcp_windbg_analyzer.git
+cd mcp_windbg_analyzer
 npm ci && npm run build
 
 $env:GITHUB_TOKEN = "ghp_..."
